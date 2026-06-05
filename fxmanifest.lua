@@ -4,7 +4,7 @@ lua54 'yes'
 
 name 'nex_animpos'
 author 'NEX Development | Donk'
-description 'This script lets the player position himself wherever wanted without having any collision snapping'
+description 'Standalone animation positioning - freely place your character anywhere with no collision snapping.'
 version '1.0.0'
 
 shared_scripts {
