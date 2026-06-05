@@ -1,0 +1,9 @@
+{
+    "move_up": "Move up",
+    "move_down": "Move down",
+    "move_lr": "Move left/right",
+    "fwrd_bwrd": "Forward/Backward",
+    "rotate": "Rotate left/right",
+    "confirm": "Confirm position",
+    "cancel": "Cancel position"
+}

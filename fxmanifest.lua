@@ -1,0 +1,30 @@
+fx_version 'cerulean'
+game 'gta5'
+lua54 'yes'
+
+name 'nex_animpos'
+author 'NEX Development | Donk'
+description 'This script lets the player position himself wherever wanted without having any collision snapping'
+version '1.0.0'
+
+shared_scripts {
+    '@ox_lib/init.lua',
+    'shared/config.lua',
+}
+
+client_scripts {
+    'client/ui.lua',
+    'client/main.lua',
+}
+
+ui_page 'web/dist/index.html'
+
+files {
+    'locales/*.json',
+    'web/dist/index.html',
+    'web/dist/**/*',
+}
+
+dependencies {
+    'ox_lib',
+}
