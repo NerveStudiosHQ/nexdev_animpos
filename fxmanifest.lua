@@ -17,6 +17,10 @@ client_scripts {
     'client/main.lua',
 }
 
+server_scripts {
+    'server/version_check.lua',
+}
+
 ui_page 'web/dist/index.html'
 
 files {
@@ -27,4 +31,8 @@ files {
 
 dependencies {
     'ox_lib',
+}
+
+escrow_ignore {
+    'shared/config.lua'
 }
