@@ -27,7 +27,7 @@ function setOutput(name, value) {
 function readManifestVersion(path = 'fxmanifest.lua') {
   if (!existsSync(path)) return null;
   const c = readFileSync(path, 'utf8');
-  const m = c.match(/^\s*version\s+['"]([^'"]+)['"]/m);
+  const m = c.match(/^\s*version\s*\(?\s*['"]([^'"]+)['"]/m);
   return m ? m[1] : null;
 }
 
@@ -35,7 +35,7 @@ function readManifestVersionAtRef(ref, path = 'fxmanifest.lua') {
   try {
     const c = execSync(`git show ${ref}:${path}`,
       { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] });
-    const m = c.match(/^\s*version\s+['"]([^'"]+)['"]/m);
+    const m = c.match(/^\s*version\s*\(?\s*['"]([^'"]+)['"]/m);
     return m ? m[1] : null;
   } catch { return null; }
 }
