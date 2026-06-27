@@ -1,9 +1,12 @@
 {
-    "move_up": "Move up",
-    "move_down": "Move down",
-    "move_lr": "Move left/right",
-    "fwrd_bwrd": "Forward/Backward",
-    "rotate": "Rotate left/right",
-    "confirm": "Confirm position",
-    "cancel": "Cancel position"
+    "hint_move": "Move",
+    "hint_updown": "Up / Down",
+    "hint_rotate": "Rotate / Move",
+    "hint_look": "Look",
+    "hint_zoom": "Zoom",
+    "hint_camera": "Orbit / Free-Fly",
+    "hint_recenter": "Recenter",
+    "hint_confirm": "Confirm",
+    "hint_cancel": "Cancel",
+    "at_limit": "Reached the maximum distance"
 }
