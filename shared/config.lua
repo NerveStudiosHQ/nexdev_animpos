@@ -128,7 +128,7 @@ Config.CommandSuggestion = "Move your character"
 -- The UI is black & white; this single accent colour drives every highlight
 -- (active toggle, sliders, Confirm button, logo, focus). Default white — change
 -- it to tint the whole interface. Text on top of the accent is auto-contrasted.
-Config.Accent = '#FFFFFF'
+Config.Accent = '#ffffff'
 
 Config.UI = {
     scale = 1.0, -- root rem scale (bump for 1440p+, lower for 1080p)
@@ -139,4 +139,4 @@ Config.UI = {
 --   "top-left"     "top-center"    "top-right"
 --   "center-left"  "center"        "center-right"
 --   "bottom-left"  "bottom-center" "bottom-right"
-Config.UIPosition = "bottom-right"
+Config.UIPosition = "center-right"
