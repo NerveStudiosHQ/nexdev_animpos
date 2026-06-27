@@ -1,28 +1,51 @@
 lib.locale()
 
 --[[ nex_animpos ────────────────────────────────────────────────────────────
-     Free-positions the player around an invisible, collision-less anchor prop
-     so animations can be lined up without any collision snapping.
+     An advanced, free-positioning animation tool. The player's ped is parented
+     to an invisible, collision-less anchor prop so it can be slid anywhere with
+     no collision snapping, while a scripted ORBIT / FREE-FLY camera and a
+     full-screen, mouse-driven editor UI give precise control.
 
        /animpos   toggle positioning mode
-       confirm    lock the position in place (HUD hides, prop goes networked)
-       cancel     leave and return to the starting spot
+       G          confirm   — lock the spot, drop back to the gameplay camera
+       X          cancel    — leave and return to the starting spot
+
+     Design notes:
+       • Lua State is the single source of truth; the UI is a live mirror.
+       • One shared Action.* path serves BOTH keyboard and NUI callbacks.
+       • SetNuiFocusKeepInput(true) stays on for the whole session so keyboard
+         movement keeps reaching the game; only hasCursor is toggled (off while
+         holding RMB) so the mouse can drive the camera.
+       • Every exit funnels through teardown(); cancel always returns to origin.
 ──────────────────────────────────────────────────────────────────────────]]
 
-local MODEL        = `prop_ld_can_01` -- compile-time hash, no runtime GetHashKey
-local MAX_DISTANCE = 5.0              -- how far the anchor may stray from origin
-local SPEED        = Config.MovementSpeed
-local OFFSETS      = Config.Offsets
-local CONTROLS     = Config.Controls
+local MODEL    = `prop_ld_can_01` -- compile-time hash, no runtime GetHashKey
+local MAXDIST  = Config.MaxDistance
+local CONTROLS = Config.Controls
+
+local function clamp(v, lo, hi) return v < lo and lo or (v > hi and hi or v) end
 
 -- Single source of truth for the whole feature.
 local State = {
-    active  = false, -- in positioning mode
-    locked  = false, -- position confirmed (movement frozen, HUD hidden)
-    paused  = false, -- temporarily disabled by another resource
-    object  = nil,   -- the anchor prop the ped is parented to
-    origin  = nil,   -- where the ped started (max-distance anchor + restore point)
+    active    = false,                       -- in positioning mode
+    locked    = false,                       -- position confirmed (cam dropped, UI hidden)
+    paused    = false,                       -- temporarily disabled by another resource
+    capturing = false,                       -- RMB held -> mouse drives the camera
+    typing    = false,                       -- a numeric field is focused -> suspend movement
+    dead      = false,                       -- ped died this session (skip origin restore)
+    object    = nil,                         -- the anchor prop the ped is parented to
+    origin    = nil,                         -- where the ped started (clamp anchor + restore)
+    camMode   = Config.Camera.defaultMode,   -- mirrors Camera mode
+    inputTarget = 'character',               -- 'character' (orbit) | 'camera' (free)
+    step      = { move = 0.0, vertical = 0.0, rotate = 0.0 },
+    speed     = Config.MovementSpeed,
+    stepIndex = Config.StepIndex,
+    lastSync  = 0,
 }
+
+local Action = {}
+local Anim   = {}
+local renderLoop
 
 -- ── Anchor helpers ────────────────────────────────────────────────────────
 
@@ -69,9 +92,297 @@ local function rotateAnchor(obj, delta)
     SetEntityRotation(obj, rot.x, rot.y, GetEntityHeading(obj) + delta, 2, false)
 end
 
+-- Push the anchor to a new world position while keeping it frozen + parented.
+local function applyAnchorPos(target)
+    local obj = State.object
+    if not obj then return end
+    FreezeEntityPosition(obj, false)
+    SetEntityVelocity(obj, 0.0, 0.0, 0.0)
+    SetEntityCoordsNoOffset(obj, target.x, target.y, target.z, false, false, false)
+    if not IsEntityAttachedToEntity(obj, cache.ped) then attachPed(obj) end
+    FreezeEntityPosition(obj, true)
+end
+
+-- Keep a target within MAXDIST of origin. Returns (clampedTarget, withinRing).
+local function clampToRing(target)
+    local off = target - State.origin
+    local d = #off
+    if d < MAXDIST then return target, true end
+    if d == 0.0 then return State.origin, false end
+    return State.origin + off * ((MAXDIST - 0.001) / d), false
+end
+
+-- Returns a 0-BASED index (the JS slider is 0-based; keep both sides aligned).
+local function nearestStepIndex(value)
+    local steps, best, bestd = Config.Steps, 0, math.huge
+    for i = 1, #steps do
+        local diff = math.abs(steps[i] - value)
+        if diff < bestd then best, bestd = i - 1, diff end
+    end
+    return best
+end
+
+-- ── Payload builders (Lua -> JS) ────────────────────────────────────────────
+
+local function liveState()
+    local obj = State.object
+    local pos = (obj and GetEntityCoords(obj)) or State.origin or vector3(0.0, 0.0, 0.0)
+    local off = pos - (State.origin or pos)
+    local dist = #off
+    local cam = Camera.getState()
+    return {
+        coords      = { x = off.x, y = off.y, z = off.z },
+        heading     = (obj and GetEntityHeading(obj)) or 0.0,
+        distance    = dist,
+        distancePct = MAXDIST > 0.0 and (dist / MAXDIST) or 0.0,
+        atLimit     = dist >= (MAXDIST - 0.05),
+        cam         = { mode = cam.mode, fov = cam.fov, radius = cam.radius, flySpeed = cam.flySpeed },
+        inputTarget = State.inputTarget,
+    }
+end
+
+local function buildSettings()
+    local cam = Camera.getState()
+    return {
+        step        = { move = State.step.move, vertical = State.step.vertical, rotate = State.step.rotate },
+        stepIndex   = State.stepIndex,
+        speed       = State.speed,
+        fov         = cam.fov,
+        sensitivity = cam.sens,
+        invertY     = cam.invertY,
+    }
+end
+
+local function buildOpen()
+    local cam = Camera.getState()
+    local sr  = Config.StepRanges
+    local s   = liveState()
+    s.locked = State.locked
+    s.paused = State.paused
+    s.step   = { move = State.step.move, vertical = State.step.vertical, rotate = State.step.rotate }
+
+    return {
+        config = {
+            steps       = Config.Steps,
+            stepIndex   = State.stepIndex,
+            stepRanges  = sr,
+            speed       = { value = State.speed,  min = sr.speed.min, max = sr.speed.max },
+            fov         = { value = cam.fov,      min = Config.Camera.fovMin, max = Config.Camera.fovMax },
+            sensitivity = { value = cam.sens,     min = 1.0, max = 20.0 },
+            invertY     = cam.invertY,
+            radius      = { value = cam.radius,   min = Config.Camera.orbit.radiusMin, max = Config.Camera.orbit.radiusMax },
+            maxDistance = MAXDIST,
+            uiPosition  = Config.UIPosition,
+            accent      = Config.Accent,
+        },
+        state = s,
+        keys  = UI.buildKeymap(),
+        ui    = Config.UI,
+    }
+end
+
+-- ── Action: the single mutation path (keys + NUI callbacks both call these) ──
+
+function Action.nudge(axis, dir, fine)
+    if not State.object then return end
+    dir = (dir or 0) >= 0 and 1.0 or -1.0
+    local scale = fine and 0.5 or 1.0
+
+    if axis == 'h' then
+        rotateAnchor(State.object, State.step.rotate * scale * dir)
+        return
+    end
+
+    local mag = ((axis == 'z') and State.step.vertical or State.step.move) * scale
+    local d = vector3(
+        axis == 'x' and dir * mag or 0.0,
+        axis == 'y' and dir * mag or 0.0,
+        axis == 'z' and dir * mag or 0.0)
+
+    local target, ok = clampToRing(GetEntityCoords(State.object) + d)
+    applyAnchorPos(target)
+    if not ok then UI.notify('warn', locale('at_limit')) end
+end
+
+function Action.setCoord(axis, value)
+    if not State.object then return end
+    value = tonumber(value) or 0.0
+    local off = GetEntityCoords(State.object) - State.origin
+    local nx, ny, nz = off.x, off.y, off.z
+    if axis == 'x' then nx = value elseif axis == 'y' then ny = value elseif axis == 'z' then nz = value end
+
+    local target, ok = clampToRing(State.origin + vector3(nx, ny, nz))
+    applyAnchorPos(target)
+    if not ok then UI.notify('warn', locale('at_limit')) end
+end
+
+function Action.setHeading(value)
+    if not State.object then return end
+    value = (tonumber(value) or 0.0) % 360.0
+    SetEntityRotation(State.object, 0.0, 0.0, value, 2, false)
+    SetEntityHeading(State.object, value)
+end
+
+function Action.setStep(kind, value)
+    value = tonumber(value) or 0.0
+    local sr = Config.StepRanges
+    if kind == 'move' then
+        State.step.move = clamp(value, sr.move.min, sr.move.max)
+        State.stepIndex = nearestStepIndex(State.step.move)
+    elseif kind == 'vertical' then
+        State.step.vertical = clamp(value, sr.vertical.min, sr.vertical.max)
+    elseif kind == 'rotate' then
+        State.step.rotate = clamp(value, sr.rotate.min, sr.rotate.max)
+    end
+    UI.settings(buildSettings())
+end
+
+function Action.setSpeed(value)
+    local sr = Config.StepRanges.speed
+    State.speed = clamp(tonumber(value) or State.speed, sr.min, sr.max)
+    UI.settings(buildSettings())
+end
+
+function Action.setCamMode(mode)
+    Camera.setMode(mode)
+    State.camMode = Camera.getMode()
+    State.inputTarget = State.camMode == 'orbit' and 'character' or 'camera'
+    UI.mode(State.camMode, State.inputTarget)
+end
+
+-- Recenter can flip the camera back to orbit, so it must resync State the same
+-- way setCamMode does — otherwise WASD ownership desyncs (movement deadlock).
+function Action.recenter()
+    Camera.recenter()
+    State.camMode = Camera.getMode()
+    State.inputTarget = State.camMode == 'orbit' and 'character' or 'camera'
+    UI.mode(State.camMode, State.inputTarget)
+end
+
+-- ── Render loop ─────────────────────────────────────────────────────────────
+
+renderLoop = function()
+    while State.active do
+        Wait(0)
+        local dt  = GetFrameTime()
+        local obj = State.object
+
+        if State.locked then
+            -- Confirmed: scripted cam dropped, UI hidden. Just wait for the player
+            -- to cancel (X), enter a vehicle, or die, then release them.
+            if IsEntityDead(cache.ped) then
+                State.dead = true
+                Anim.stop()
+                break
+            end
+            if IsDisabledControlJustPressed(0, CONTROLS.exitMoveMode) or cache.vehicle then
+                Anim.stop()
+                break
+            end
+        elseif not State.paused then
+            UI.disableControls()
+
+            -- RMB capture edge: flip ONLY the cursor (keepInput stays true). Guarded
+            -- so SetNuiFocus is touched only on change, never per frame.
+            local want = IsDisabledControlPressed(0, CONTROLS.lookCapture)
+            if want ~= State.capturing then
+                State.capturing = want
+                SetNuiFocus(true, not want)
+                UI.focus(want)
+            end
+
+            Camera.update(dt, State.capturing and not State.typing, not State.typing)
+
+            if obj and not State.typing then
+                if State.camMode == 'orbit' then
+                    -- Character moves relative to the camera's flattened facing.
+                    local rgt, fwd = Camera.getGroundBasis()
+                    local dir = vector3(0.0, 0.0, 0.0)
+                    local zc, moving = 0.0, false
+                    if IsDisabledControlPressed(0, CONTROLS.goForward)  then dir = dir + fwd; moving = true end
+                    if IsDisabledControlPressed(0, CONTROLS.goBackward) then dir = dir - fwd; moving = true end
+                    if IsDisabledControlPressed(0, CONTROLS.goRight)    then dir = dir + rgt; moving = true end
+                    if IsDisabledControlPressed(0, CONTROLS.goLeft)     then dir = dir - rgt; moving = true end
+                    if IsDisabledControlPressed(0, CONTROLS.goUp)       then zc = zc + 1.0;   moving = true end
+                    if IsDisabledControlPressed(0, CONTROLS.goDown)     then zc = zc - 1.0;   moving = true end
+
+                    if moving then
+                        local k = State.speed * dt * 60.0
+                        local delta = dir * (State.step.move * k) + vector3(0.0, 0.0, zc * State.step.vertical * k)
+                        local target = clampToRing(GetEntityCoords(obj) + delta)
+                        applyAnchorPos(target)
+                    end
+
+                    if IsDisabledControlPressed(0, CONTROLS.rotateLeft)  then rotateAnchor(obj,  State.step.rotate * 15.0 * dt) end
+                    if IsDisabledControlPressed(0, CONTROLS.rotateRight) then rotateAnchor(obj, -State.step.rotate * 15.0 * dt) end
+                else
+                    -- Free-fly: WASD flies the camera (in Camera.update); the arrow
+                    -- keys nudge the character, relative to the camera's flat facing.
+                    local rgt, fwd = Camera.getGroundBasis()
+                    local dir = vector3(0.0, 0.0, 0.0)
+                    local moving = false
+                    if IsDisabledControlPressed(0, CONTROLS.arrowUp)     then dir = dir + fwd; moving = true end
+                    if IsDisabledControlPressed(0, CONTROLS.arrowDown)   then dir = dir - fwd; moving = true end
+                    if IsDisabledControlPressed(0, CONTROLS.rotateRight) then dir = dir + rgt; moving = true end
+                    if IsDisabledControlPressed(0, CONTROLS.rotateLeft)  then dir = dir - rgt; moving = true end
+
+                    if moving then
+                        local k = State.speed * dt * 60.0
+                        local target = clampToRing(GetEntityCoords(obj) + dir * (State.step.move * k))
+                        applyAnchorPos(target)
+                    end
+                end
+
+                if IsDisabledControlJustPressed(0, CONTROLS.blockCommands) then
+                    -- Confirm: flip into the locked state and KEEP the loop alive
+                    -- (the locked branch above now watches for cancel / vehicle).
+                    Anim.confirm()
+                elseif IsDisabledControlJustPressed(0, CONTROLS.exitMoveMode) then
+                    Anim.stop()
+                    break
+                end
+            end
+
+            if IsEntityDead(cache.ped) then
+                State.dead = true
+                Anim.stop()
+                break
+            end
+            if cache.vehicle then
+                Anim.stop()
+                break
+            end
+
+            -- Throttled live mirror (~15 Hz). Cheap; the UI's dirty-field rule
+            -- prevents it fighting a control the user is actively dragging.
+            if (GetGameTimer() - State.lastSync) > 66 then
+                UI.state(liveState())
+                State.lastSync = GetGameTimer()
+            end
+        end
+    end
+end
+
+-- ── Mode control ────────────────────────────────────────────────────────────
+
+local function openSession()
+    Camera.start(function() return GetEntityCoords(State.object) end, State.origin)
+    SetNuiFocusKeepInput(true)
+    SetNuiFocus(true, true)
+    SetCursorLocation(0.5, 0.5)
+    -- Clear interactive flags on every (re)entry so a pause/resume race mid-edit
+    -- can't leave a stale 'typing' guard that deadlocks the keyboard.
+    State.capturing = false
+    State.typing    = false
+    UI.open(buildOpen())
+end
+
 -- Restore the ped to a normal, unfrozen state and (optionally) its origin.
 local function teardown(restore)
-    UI.hide()
+    UI.close()
+    SetNuiFocus(false, false)
+    SetNuiFocusKeepInput(false)
+    Camera.stop()
     destroyAnchor()
 
     local ped = cache.ped
@@ -79,125 +390,129 @@ local function teardown(restore)
     SetEntityInvincible(ped, false)
     SetVehicleRadioEnabled(ped, true)
 
-    if restore and State.origin then
+    -- Cancel-to-origin safety: the placed spot was set without collision, so
+    -- releasing the ped there risks falling through the map. Always drop back to
+    -- the known-good starting spot — except after death (respawn owns position).
+    if restore and State.origin and not State.dead then
         SetEntityCoords(ped, State.origin.x, State.origin.y, State.origin.z - 1.0)
     end
 
-    State.active = false
-    State.locked = false
-    State.paused = false
-end
-
--- ── Mode control ──────────────────────────────────────────────────────────
-
-local Anim = {}
-
-local function renderLoop()
-    UI.show()
-
-    while State.active do
-        Wait(0)
-
-        local obj = State.object
-
-        -- Confirmed: the spot is placed & networked. Stop steering the ped so the
-        -- player (and their emote) isn't fought every frame; just wait for them to
-        -- press cancel (X) or get in a vehicle, then release them.
-        if State.locked then
-            if IsDisabledControlJustPressed(0, CONTROLS.exitMoveMode) or cache.vehicle then
-                Anim.stop()
-                break
-            end
-        else
-            UI.disableControls()
-
-            local x, y, z = 0.0, 0.0, 0.0
-
-            if obj and not State.paused then
-                FreezeEntityPosition(obj, false)
-
-                if IsDisabledControlPressed(0, CONTROLS.goForward)  then y =  OFFSETS.y end
-                if IsDisabledControlPressed(0, CONTROLS.goBackward) then y = -OFFSETS.y end
-                if IsDisabledControlPressed(0, CONTROLS.goLeft)     then x = -OFFSETS.x end
-                if IsDisabledControlPressed(0, CONTROLS.goRight)    then x =  OFFSETS.x end
-                if IsDisabledControlPressed(0, CONTROLS.goUp)       then z =  OFFSETS.z end
-                if IsDisabledControlPressed(0, CONTROLS.goDown)     then z = -OFFSETS.z end
-
-                if IsDisabledControlPressed(0, CONTROLS.turnLeft)  then rotateAnchor(obj,  OFFSETS.h) end
-                if IsDisabledControlPressed(0, CONTROLS.turnRight) then rotateAnchor(obj, -OFFSETS.h) end
-
-                if IsDisabledControlPressed(0, CONTROLS.blockCommands) then
-                    State.locked = true
-                    NetworkRegisterEntityAsNetworked(obj)
-                    UI.hide()
-                end
-
-                if IsDisabledControlPressed(0, CONTROLS.exitMoveMode) then
-                    Anim.stop()
-                    break
-                end
-            end
-
-            if obj then
-                local target = GetOffsetFromEntityInWorldCoords(obj, x * SPEED, y * SPEED, z * SPEED)
-                SetEntityVelocity(obj, 0.0, 0.0, 0.0)
-
-                if #(target - State.origin) < MAX_DISTANCE then
-                    SetEntityCoordsNoOffset(obj, target.x, target.y, target.z, false, false, false)
-                end
-                if not IsEntityAttachedToEntity(obj, cache.ped) then
-                    attachPed(obj)
-                end
-                FreezeEntityPosition(obj, true)
-            end
-
-            if cache.vehicle then
-                Anim.stop()
-                break
-            end
-        end
-    end
+    State.active    = false
+    State.locked    = false
+    State.paused    = false
+    State.capturing = false
+    State.typing    = false
+    State.dead      = false
 end
 
 -- Enter positioning mode from a normal state.
 function Anim.start()
     local ped = cache.ped
-    State.origin = GetEntityCoords(ped)
-    State.active = true
-    State.locked = false
+    State.origin      = GetEntityCoords(ped)
+    State.active      = true
+    State.locked      = false
+    State.paused      = false
+    State.dead        = false
+    State.typing      = false
+    State.camMode     = Config.Camera.defaultMode
+    State.inputTarget = State.camMode == 'orbit' and 'character' or 'camera'
+    State.step        = { move = Config.Offsets.x, vertical = Config.Offsets.z, rotate = Config.Offsets.h }
+    State.speed       = Config.MovementSpeed
+    State.stepIndex   = nearestStepIndex(State.step.move) -- derive so value & index can't disagree
+    State.lastSync    = 0
 
     SetEntityInvincible(ped, true)
     SetVehicleRadioEnabled(ped, false)
 
     State.object = spawnAnchor(State.origin, GetEntityHeading(ped))
+    openSession()
     CreateThread(renderLoop)
+end
+
+-- Confirm: lock the spot, network the prop, drop back to the gameplay camera.
+function Anim.confirm()
+    if not State.object then return end
+    State.locked = true
+    NetworkRegisterEntityAsNetworked(State.object)
+    Camera.stop()
+    SetNuiFocus(false, false)
+    SetNuiFocusKeepInput(false)
+    UI.close()
 end
 
 -- Unlock a confirmed position and respawn the anchor where the ped now stands.
 function Anim.resume()
-    local ped = cache.ped
     if State.object then
-        FreezeEntityPosition(ped, false)
+        FreezeEntityPosition(cache.ped, false)
         local heading = GetEntityHeading(State.object)
-        local pos     = GetEntityCoords(ped)
+        local pos     = GetEntityCoords(cache.ped)
         destroyAnchor()
         State.object = spawnAnchor(pos, heading)
     end
 
     State.locked = false
     if not State.paused then
-        UI.show()
+        openSession()
     end
 end
 
 function Anim.stop()
-    -- Always drop the ped back onto its starting spot (solid, known-good ground).
-    -- Releasing at the placed position is unsafe: it was positioned without
-    -- collision, so the ped can fall straight through the map.
     teardown(true)
 end
 
--- ── Entry points ──────────────────────────────────────────────────────────
+Action.confirm = Anim.confirm
+Action.cancel  = Anim.stop
+
+-- ── Rebindable hotkeys (fire under keepInput) ───────────────────────────────
+
+lib.addKeybind({
+    name        = 'animpos_camtoggle',
+    description = 'Anim Pos — toggle Orbit / Free-Fly camera',
+    defaultKey  = Config.Keybinds.cameraToggle,
+    onPressed   = function()
+        if State.active and not State.locked and not State.typing then
+            Action.setCamMode(State.camMode == 'orbit' and 'free' or 'orbit')
+        end
+    end,
+})
+
+lib.addKeybind({
+    name        = 'animpos_recenter',
+    description = 'Anim Pos — recenter camera on character',
+    defaultKey  = Config.Keybinds.recenter,
+    onPressed   = function()
+        if State.active and not State.locked and not State.typing then
+            Action.recenter()
+        end
+    end,
+})
+
+-- ── NUI callbacks (JS -> Lua) ───────────────────────────────────────────────
+
+local function reg(name, fn)
+    RegisterNuiCallback(name, function(data, cb)
+        local ok, err = pcall(fn, data or {})
+        if not ok then print(('[nex_animpos] callback %s failed: %s'):format(name, err)) end
+        cb('ok')
+    end)
+end
+
+reg('ready',         function()      if State.active and not State.locked then UI.open(buildOpen()) end end)
+reg('setCamMode',    function(d)     Action.setCamMode(d.mode) end)
+reg('recenter',      function()      Action.recenter() end)
+reg('setFov',        function(d)     Camera.setFov(tonumber(d.value) or 0);     UI.settings(buildSettings()) end)
+reg('setSensitivity',function(d)     Camera.setSensitivity(tonumber(d.value) or 0); UI.settings(buildSettings()) end)
+reg('setInvertY',    function(d)     Camera.setInvertY(d.value and true or false);   UI.settings(buildSettings()) end)
+reg('nudge',         function(d)     Action.nudge(d.axis, tonumber(d.dir) or 0, d.fine and true or false) end)
+reg('setCoord',      function(d)     Action.setCoord(d.axis, d.value) end)
+reg('setHeading',    function(d)     Action.setHeading(d.value) end)
+reg('setStep',       function(d)     Action.setStep(d.kind, d.value) end)
+reg('setSpeed',      function(d)     Action.setSpeed(d.value) end)
+reg('typing',        function(d)     State.typing = d.active and true or false end)
+reg('confirm',       function()      Anim.confirm() end)
+reg('cancel',        function()      Anim.stop() end)
+
+-- ── Entry points ────────────────────────────────────────────────────────────
 
 RegisterCommand(Config.Command, function()
     if cache.vehicle then return end
@@ -220,9 +535,12 @@ end)
 exports('DisableCommands', function(disabled)
     State.paused = disabled
     if disabled then
-        UI.hide()
+        Camera.stop()
+        SetNuiFocus(false, false)
+        SetNuiFocusKeepInput(false)
+        UI.close()
     elseif State.active and not State.locked then
-        UI.show()
+        openSession()
     end
 end)
 
