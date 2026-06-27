@@ -1,50 +1,74 @@
 -- client/ui.lua
--- NUI control-hint panel shown while positioning (replaces the GTA scaleform).
--- The panel is a passive overlay — it never takes focus, so the game keeps all input.
+-- NUI bridge for the positioning editor. This layer is intentionally thin: it
+-- forwards already-built payloads to the Svelte app via SendNUIMessage and
+-- suppresses the vanilla controls every frame. All NUI *focus* natives live in
+-- client/main.lua (it owns the session), the one exception being the per-frame
+-- control suppression below.
 
 UI = {}
 
--- Vanilla controls suppressed every frame so movement/attacks don't bleed through.
-local DISABLED_CONTROLS = {
-    30, 31, 32, 33, 34, 35,   -- move/look axes
-    266, 267, 268, 269,       -- secondary move variants
-    44, 20, 73,               -- cover, multiplayer info, duck (X = cancel)
+local function send(action, data)
+    data = data or {}
+    data.action = action
+    SendNUIMessage(data)
+end
+
+-- ── Lua -> JS messages (see the sync contract) ─────────────────────────────
+function UI.open(payload)        send('open', payload) end
+function UI.close()              send('close') end
+function UI.state(payload)       send('state', payload) end
+function UI.mode(camMode, target) send('mode', { camMode = camMode, inputTarget = target }) end
+function UI.focus(capturing)     send('focus', { capturing = capturing }) end
+function UI.settings(payload)    send('settings', payload) end
+function UI.notify(kind, text)   send('notify', { kind = kind, text = text }) end
+
+-- ── Control suppression ─────────────────────────────────────────────────────
+-- Every control we read (movement, look, scroll, confirm/cancel) plus the
+-- vanilla actions we never want firing while positioning. Built once from a base
+-- set unioned with whatever the user has bound in Config.Controls, so custom
+-- binds are always both suppressed and readable via IsDisabledControl*.
+local DISABLED = {
+    0,                       -- next camera (V)
+    1, 2,                    -- look LR / UD  (read as mouse delta)
+    14, 15, 241, 242,        -- weapon-wheel / cursor scroll  (read as zoom)
+    22,                      -- jump
+    23,                      -- enter vehicle
+    24, 25,                  -- attack / aim
+    30, 31,                  -- move axes
+    37,                      -- weapon wheel
+    44,                      -- cover
+    75,                      -- exit vehicle
+    140, 141, 142,           -- melee light / heavy / alt
+    263, 264,                -- melee attack 1 / 2
+    266, 267, 268, 269,      -- alt move
+    157, 158, 159, 160, 161, -- weapon hotkeys 1-5
 }
 
--- Hint rows: a locale key for the caption and the key glyph(s) to display.
-local HINTS = {
-    { label = 'fwrd_bwrd', keys = { 'W', 'S' } },
-    { label = 'move_lr',   keys = { 'A', 'D' } },
-    { label = 'move_up',   keys = { 'Q' } },
-    { label = 'move_down', keys = { 'Z' } },
-    { label = 'rotate',    keys = { 'Scroll' } },
-    { label = 'confirm',   keys = { 'G' } },
-    { label = 'cancel',    keys = { 'X' } },
-}
-
-local shown = false
-
-function UI.show()
-    if shown then return end
-    shown = true
-
-    local hints = {}
-    for i = 1, #HINTS do
-        hints[i] = { label = locale(HINTS[i].label), keys = HINTS[i].keys }
+do
+    for _, id in pairs(Config.Controls) do
+        DISABLED[#DISABLED + 1] = id
     end
-
-    SendNUIMessage({ action = 'show', hints = hints, position = Config.UIPosition })
 end
 
-function UI.hide()
-    if not shown then return end
-    shown = false
-    SendNUIMessage({ action = 'hide' })
-end
-
--- Suppress vanilla controls for the current frame.
+-- Suppress the vanilla controls for the current frame.
 function UI.disableControls()
-    for i = 1, #DISABLED_CONTROLS do
-        DisableControlAction(0, DISABLED_CONTROLS[i], true)
+    for i = 1, #DISABLED do
+        DisableControlAction(0, DISABLED[i], true)
     end
+end
+
+-- Build the bottom-bar keybind strip from config + locale.
+function UI.buildKeymap()
+    local k = Config.Keybinds
+    return {
+        { keys = { 'W', 'A', 'S', 'D' }, label = locale('hint_move') },
+        { keys = { 'Q', 'Z' },           label = locale('hint_updown') },
+        { keys = { '↑', '↓', '←', '→' }, label = locale('hint_rotate') },
+        { keys = { 'RMB' },              label = locale('hint_look') },
+        { keys = { 'Wheel' },            label = locale('hint_zoom') },
+        { keys = { k.cameraToggle },     label = locale('hint_camera') },
+        { keys = { k.recenter },         label = locale('hint_recenter') },
+        { keys = { 'G' },                label = locale('hint_confirm') },
+        { keys = { 'X' },                label = locale('hint_cancel') },
+    }
 end
