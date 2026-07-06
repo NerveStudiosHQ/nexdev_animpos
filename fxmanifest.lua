@@ -3,7 +3,7 @@ game 'gta5'
 lua54 'yes'
 
 name 'nex_animpos'
-author 'NEX Development | Donk'
+author 'NEX.dev (donk & wreckz)'
 description 'Standalone animation positioning - freely place your character anywhere with no collision snapping.'
 version '1.0.0'
 
