@@ -2,8 +2,8 @@ fx_version 'cerulean'
 game 'gta5'
 lua54 'yes'
 
-name 'nex_animpos'
-author 'NEX.dev (donk & wreckz)'
+name 'nexdev_animpos'
+author 'NEX.dev (donk)'
 description 'Standalone animation positioning - freely place your character anywhere with no collision snapping.'
 version '1.0.0'
 

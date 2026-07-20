@@ -1,5 +1,5 @@
 --========================================================================--
---  nex_animpos - Configuration
+--  nexdev_animpos - Configuration
 --  Tweak the values below, then restart the resource for changes to apply.
 --========================================================================--
 

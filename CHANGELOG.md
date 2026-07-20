@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **nex_animpos** are documented here.
+All notable changes to **nexdev_animpos** are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/); the
 `Added` / `Changed` / `Fixed` headings double as the Discord release log sections.
@@ -19,7 +19,7 @@ Initial release.
 - Cinematic **screen effect** while positioning — vignette (deepens while looking), corner brackets and a one-shot scan sweep on open.
 - **Black & white theme** driven by a single configurable accent (`Config.Accent`); section labels follow the accent and text on the accent auto-contrasts. **Public Sans** font via CSS import. All styling is CEF-safe (no `backdrop-filter`, `filter`/blur or `color-mix()`).
 - **Rebindable hotkeys** via ox_lib for the camera toggle (`V`) and recenter (`F`).
-- Server-side **version-check** notifier against the `nexdevelopmentx/versions` manifest.
+- Server-side **version-check** notifier against the `nex-dev-org/versions` manifest.
 - Fully configurable in `shared/config.lua` — controls, camera, step sizes/ranges, max distance, movement speed, accent, UI scale, and a 9-position anchor for the control menu (`Config.UIPosition`).
 
 ### Notes

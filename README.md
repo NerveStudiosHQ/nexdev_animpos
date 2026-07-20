@@ -1,4 +1,4 @@
-# nex_animpos — Animation Positioning
+# nexdev_animpos — Animation Positioning
 
 A standalone resource that lets a player freely position their character anywhere — without any collision snapping. Perfect for clean screenshots, posing, and lining up animations.
 
@@ -13,12 +13,12 @@ Optimized, fully configurable, and standalone (only `ox_lib`).
 ## Installation
 
 1. Install [ox_lib](https://github.com/overextended/ox_lib) if you don't have it already.
-2. Drop `nex_animpos` into your `resources` folder.
+2. Drop `nexdev_animpos` into your `resources` folder.
 3. Add it to your `server.cfg`, making sure `ox_lib` starts **before** it:
 
    ```cfg
    ensure ox_lib
-   ensure nex_animpos
+   ensure nexdev_animpos
    ```
 
 ## Usage
@@ -83,13 +83,13 @@ setr ox:locale "en"
 
 ```lua
 -- Returns true while the player is in positioning mode.
-local active = exports.nex_animpos:CheckSit()
+local active = exports.nexdev_animpos:CheckSit()
 
 -- Temporarily enable/disable the controls (e.g. while another menu is open).
-exports.nex_animpos:DisableCommands(true)  -- disable
-exports.nex_animpos:DisableCommands(false) -- re-enable
+exports.nexdev_animpos:DisableCommands(true)  -- disable
+exports.nexdev_animpos:DisableCommands(false) -- re-enable
 ```
 
 ## Credits
 
-NEX Development | Donk
+NEX.dev | Donk

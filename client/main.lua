@@ -1,6 +1,6 @@
 lib.locale()
 
---[[ nex_animpos ────────────────────────────────────────────────────────────
+--[[ nexdev_animpos ────────────────────────────────────────────────────────────
      An advanced, free-positioning animation tool. The player's ped is parented
      to an invisible, collision-less anchor prop so it can be slid anywhere with
      no collision snapping, while a scripted ORBIT / FREE-FLY camera and a
@@ -492,7 +492,7 @@ lib.addKeybind({
 local function reg(name, fn)
     RegisterNuiCallback(name, function(data, cb)
         local ok, err = pcall(fn, data or {})
-        if not ok then print(('[nex_animpos] callback %s failed: %s'):format(name, err)) end
+        if not ok then print(('[nexdev_animpos] callback %s failed: %s'):format(name, err)) end
         cb('ok')
     end)
 end

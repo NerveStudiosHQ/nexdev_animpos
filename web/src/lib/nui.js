@@ -7,7 +7,7 @@ import { ui } from './state.svelte.js';
 const RES =
   typeof window !== 'undefined' && typeof window.GetParentResourceName === 'function'
     ? window.GetParentResourceName()
-    : 'nex_animpos';
+    : 'nexdev_animpos';
 
 export const inGame =
   typeof window !== 'undefined' && typeof window.GetParentResourceName === 'function';
