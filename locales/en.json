@@ -6,6 +6,7 @@
     "hint_zoom": "Zoom",
     "hint_camera": "Orbit / Free-Fly",
     "hint_recenter": "Recenter",
+    "hint_cinematic": "Cinematic mode",
     "hint_confirm": "Confirm",
     "hint_cancel": "Cancel",
     "at_limit": "Reached the maximum distance"

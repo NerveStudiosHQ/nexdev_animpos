@@ -31,6 +31,8 @@ local State = {
     locked    = false,                       -- position confirmed (cam dropped, UI hidden)
     paused    = false,                       -- temporarily disabled by another resource
     capturing = false,                       -- RMB held -> mouse drives the camera
+    cursor    = false,                       -- last hasCursor passed to SetNuiFocus
+    cinematic = false,                       -- letterboxed, editor hidden
     typing    = false,                       -- a numeric field is focused -> suspend movement
     dead      = false,                       -- ped died this session (skip origin restore)
     object    = nil,                         -- the anchor prop the ped is parented to
@@ -136,7 +138,17 @@ local function liveState()
         distance    = dist,
         distancePct = MAXDIST > 0.0 and (dist / MAXDIST) or 0.0,
         atLimit     = dist >= (MAXDIST - 0.05),
-        cam         = { mode = cam.mode, fov = cam.fov, radius = cam.radius, flySpeed = cam.flySpeed },
+        cam         = {
+            mode       = cam.mode,
+            fov        = cam.fov,
+            radius     = cam.radius,
+            liveRadius = cam.liveRadius,
+            flySpeed   = cam.flySpeed,
+            pitch      = cam.pitch,
+            yaw        = cam.yaw,
+            camDist    = cam.camDist,
+            camDistPct = cam.camDistMax > 0.0 and (cam.camDist / cam.camDistMax) or 0.0,
+        },
         inputTarget = State.inputTarget,
     }
 end
@@ -150,6 +162,9 @@ local function buildSettings()
         fov         = cam.fov,
         sensitivity = cam.sens,
         invertY     = cam.invertY,
+        radius      = cam.radius,
+        focusHeight = cam.focusHeight,
+        flySpeed    = cam.flySpeed,
     }
 end
 
@@ -157,23 +172,40 @@ local function buildOpen()
     local cam = Camera.getState()
     local sr  = Config.StepRanges
     local s   = liveState()
-    s.locked = State.locked
-    s.paused = State.paused
+    s.locked    = State.locked
+    s.paused    = State.paused
+    s.cinematic = State.cinematic
     s.step   = { move = State.step.move, vertical = State.step.vertical, rotate = State.step.rotate }
 
+    local C = Config.Camera
     return {
         config = {
             steps       = Config.Steps,
             stepIndex   = State.stepIndex,
             stepRanges  = sr,
             speed       = { value = State.speed,  min = sr.speed.min, max = sr.speed.max },
-            fov         = { value = cam.fov,      min = Config.Camera.fovMin, max = Config.Camera.fovMax },
-            sensitivity = { value = cam.sens,     min = 1.0, max = 20.0 },
+            rotate      = { value = State.step.rotate, min = sr.rotate.min, max = sr.rotate.max },
+            fov         = { value = cam.fov,      min = C.fovMin, max = C.fovMax },
+            sensitivity = { value = cam.sens,     min = C.sensitivityMin or 1.0, max = C.sensitivityMax or 20.0 },
             invertY     = cam.invertY,
-            radius      = { value = cam.radius,   min = Config.Camera.orbit.radiusMin, max = Config.Camera.orbit.radiusMax },
+            radius      = { value = cam.radius,   min = C.orbit.radiusMin, max = C.orbit.radiusMax },
+            focusHeight = { value = cam.focusHeight, min = C.focusHeightMin or 0.0, max = C.focusHeightMax or 1.6 },
+            flySpeed    = { value = cam.flySpeed, min = C.free.speedMin, max = C.free.speedMax },
+            camDistMax  = C.free.maxDistance,
+            boostMult   = C.free.boostMult,
+            slowMult    = C.free.slowMult,
             maxDistance = MAXDIST,
             uiPosition  = Config.UIPosition,
             accent      = Config.Accent,
+            -- Height of ONE letterbox bar, as a fraction of screen height.
+            cinematicBar = Config.Cinematic.barHeight,
+            -- Default keys, so the editor can print the right letter on the
+            -- Recenter row instead of hard-coding 'F' the way the old panel did.
+            binds       = {
+                recenter     = Config.Keybinds.recenter,
+                cameraToggle = Config.Keybinds.cameraToggle,
+                cinematic    = Config.Keybinds.cinematic,
+            },
         },
         state = s,
         keys  = UI.buildKeymap(),
@@ -223,12 +255,18 @@ function Action.setHeading(value)
     SetEntityHeading(State.object, value)
 end
 
-function Action.setStep(kind, value)
+-- `link` mirrors the horizontal step onto the vertical one. The editor drives
+-- both from a single "Move step" slider, and doing it here keeps that a single
+-- round-trip (one callback, one settings echo) instead of two per drag frame.
+function Action.setStep(kind, value, link)
     value = tonumber(value) or 0.0
     local sr = Config.StepRanges
     if kind == 'move' then
         State.step.move = clamp(value, sr.move.min, sr.move.max)
         State.stepIndex = nearestStepIndex(State.step.move)
+        if link then
+            State.step.vertical = clamp(value, sr.vertical.min, sr.vertical.max)
+        end
     elseif kind == 'vertical' then
         State.step.vertical = clamp(value, sr.vertical.min, sr.vertical.max)
     elseif kind == 'rotate' then
@@ -248,6 +286,16 @@ function Action.setCamMode(mode)
     State.camMode = Camera.getMode()
     State.inputTarget = State.camMode == 'orbit' and 'character' or 'camera'
     UI.mode(State.camMode, State.inputTarget)
+end
+
+-- Letterbox the view and hide the editor. Nothing about the session changes —
+-- the camera, the anchor and every key still work — so this is purely a
+-- presentation flag shared with the UI. The cursor follows in the render loop.
+function Action.setCinematic(on)
+    on = on and true or false
+    if State.cinematic == on then return end
+    State.cinematic = on
+    UI.cinematic(on)
 end
 
 -- Recenter can flip the camera back to orbit, so it must resync State the same
@@ -282,13 +330,39 @@ renderLoop = function()
         elseif not State.paused then
             UI.disableControls()
 
-            -- RMB capture edge: flip ONLY the cursor (keepInput stays true). Guarded
-            -- so SetNuiFocus is touched only on change, never per frame.
-            local want = IsDisabledControlPressed(0, CONTROLS.lookCapture)
-            if want ~= State.capturing then
-                State.capturing = want
-                SetNuiFocus(true, not want)
-                UI.focus(want)
+            if State.cinematic and Config.Cinematic.hideHud then
+                HideHudAndRadarThisFrame()
+            end
+
+            -- RMB capture edge. The cursor is tracked separately from the capture
+            -- flag because two things now hide it: holding RMB to look around, and
+            -- cinematic mode. Both still keep NUI focus (keepInput stays true), and
+            -- SetNuiFocus is only touched on a real change, never per frame.
+            local capture = IsDisabledControlPressed(0, CONTROLS.lookCapture)
+            if capture ~= State.capturing then
+                State.capturing = capture
+                UI.focus(capture)
+            end
+
+            local wantCursor = not State.capturing and not State.cinematic
+            if wantCursor ~= State.cursor then
+                State.cursor = wantCursor
+                SetNuiFocus(true, wantCursor)
+            end
+
+            -- Escape leaves the editor. Checked before anything else and outside
+            -- the `typing` guard so it always works, and so it can never fall
+            -- through to the pause menu (199/200 are suppressed above).
+            if IsDisabledControlJustPressed(0, CONTROLS.exitAlternate) then
+                Anim.stop()
+                break
+            end
+
+            -- Safety net: if the pause menu ever does slip through — another
+            -- resource, or a frame that landed before suppression — close it
+            -- rather than leave it stacked on top of the scripted camera.
+            if IsPauseMenuActive() then
+                SetFrontendActive(false)
             end
 
             Camera.update(dt, State.capturing and not State.typing, not State.typing)
@@ -371,14 +445,45 @@ local function openSession()
     SetNuiFocus(true, true)
     SetCursorLocation(0.5, 0.5)
     -- Clear interactive flags on every (re)entry so a pause/resume race mid-edit
-    -- can't leave a stale 'typing' guard that deadlocks the keyboard.
+    -- can't leave a stale 'typing' guard that deadlocks the keyboard, or a stale
+    -- 'cinematic' flag that reopens the editor invisible with no cursor.
     State.capturing = false
     State.typing    = false
+    State.cinematic = false
+    State.cursor    = true
     UI.open(buildOpen())
+end
+
+-- Keep the pause menu suppressed after the editor is gone.
+--
+-- DisableControlAction lasts exactly one frame, and a key tap is physically
+-- down for several. So the frame after the render loop breaks there is nothing
+-- suppressing Escape any more, the game reads it as a fresh press, and the
+-- pause menu opens right behind the editor that just closed. Hold the block
+-- until the key comes back up, with a hard cap so a stuck key can never leave
+-- the player unable to pause.
+local function holdPauseSuppression()
+    -- This frame is handled inline: CreateThread only queues the coroutine, so
+    -- the thread's first pass is not guaranteed to land before the game reads
+    -- input again, and that one gap is all the pause menu needs.
+    DisableControlAction(0, 199, true)
+    DisableControlAction(0, 200, true)
+
+    CreateThread(function()
+        local deadline = GetGameTimer() + 2000
+        repeat
+            DisableControlAction(0, 199, true)
+            DisableControlAction(0, 200, true)
+            if IsPauseMenuActive() then SetFrontendActive(false) end
+            Wait(0)
+        until (not IsDisabledControlPressed(0, 199) and not IsDisabledControlPressed(0, 200))
+            or GetGameTimer() > deadline
+    end)
 end
 
 -- Restore the ped to a normal, unfrozen state and (optionally) its origin.
 local function teardown(restore)
+    holdPauseSuppression()
     UI.close()
     SetNuiFocus(false, false)
     SetNuiFocusKeepInput(false)
@@ -401,6 +506,8 @@ local function teardown(restore)
     State.locked    = false
     State.paused    = false
     State.capturing = false
+    State.cursor    = false
+    State.cinematic = false
     State.typing    = false
     State.dead      = false
 end
@@ -414,6 +521,7 @@ function Anim.start()
     State.paused      = false
     State.dead        = false
     State.typing      = false
+    State.cinematic   = false
     State.camMode     = Config.Camera.defaultMode
     State.inputTarget = State.camMode == 'orbit' and 'character' or 'camera'
     State.step        = { move = Config.Offsets.x, vertical = Config.Offsets.z, rotate = Config.Offsets.h }
@@ -432,7 +540,8 @@ end
 -- Confirm: lock the spot, network the prop, drop back to the gameplay camera.
 function Anim.confirm()
     if not State.object then return end
-    State.locked = true
+    State.locked    = true
+    State.cinematic = false -- the bars belong to the editor, and it is closing
     NetworkRegisterEntityAsNetworked(State.object)
     Camera.stop()
     SetNuiFocus(false, false)
@@ -456,7 +565,11 @@ function Anim.resume()
     end
 end
 
+-- Exit and return to the starting spot. Guarded because several paths can race
+-- to it — the Escape key, the NUI Cancel button and the JS Escape handler can
+-- all land in the same frame, and teardown restores the ped's position.
 function Anim.stop()
+    if not State.active then return end
     teardown(true)
 end
 
@@ -487,6 +600,20 @@ lib.addKeybind({
     end,
 })
 
+-- The only way back out of cinematic mode, so it deliberately does NOT check
+-- State.typing: the editor is hidden and no field can be focused anyway, and a
+-- stale guard here would strand the player with no interface.
+lib.addKeybind({
+    name        = 'animpos_cinematic',
+    description = 'Anim Pos — toggle cinematic mode',
+    defaultKey  = Config.Keybinds.cinematic,
+    onPressed   = function()
+        if State.active and not State.locked and not State.paused then
+            Action.setCinematic(not State.cinematic)
+        end
+    end,
+})
+
 -- ── NUI callbacks (JS -> Lua) ───────────────────────────────────────────────
 
 local function reg(name, fn)
@@ -500,13 +627,17 @@ end
 reg('ready',         function()      if State.active and not State.locked then UI.open(buildOpen()) end end)
 reg('setCamMode',    function(d)     Action.setCamMode(d.mode) end)
 reg('recenter',      function()      Action.recenter() end)
+reg('setCinematic',  function(d)     Action.setCinematic(d.value) end)
 reg('setFov',        function(d)     Camera.setFov(tonumber(d.value) or 0);     UI.settings(buildSettings()) end)
 reg('setSensitivity',function(d)     Camera.setSensitivity(tonumber(d.value) or 0); UI.settings(buildSettings()) end)
 reg('setInvertY',    function(d)     Camera.setInvertY(d.value and true or false);   UI.settings(buildSettings()) end)
+reg('setRadius',     function(d)     Camera.setRadius(tonumber(d.value) or 0);      UI.settings(buildSettings()) end)
+reg('setFocusHeight',function(d)     Camera.setFocusHeight(tonumber(d.value) or 0); UI.settings(buildSettings()) end)
+reg('setFlySpeed',   function(d)     Camera.setFlySpeed(tonumber(d.value) or 0);    UI.settings(buildSettings()) end)
 reg('nudge',         function(d)     Action.nudge(d.axis, tonumber(d.dir) or 0, d.fine and true or false) end)
 reg('setCoord',      function(d)     Action.setCoord(d.axis, d.value) end)
 reg('setHeading',    function(d)     Action.setHeading(d.value) end)
-reg('setStep',       function(d)     Action.setStep(d.kind, d.value) end)
+reg('setStep',       function(d)     Action.setStep(d.kind, d.value, d.link and true or false) end)
 reg('setSpeed',      function(d)     Action.setSpeed(d.value) end)
 reg('typing',        function(d)     State.typing = d.active and true or false end)
 reg('confirm',       function()      Anim.confirm() end)

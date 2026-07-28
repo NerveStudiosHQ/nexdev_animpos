@@ -32,7 +32,9 @@ Config.Controls = {
     slow          = 36,  -- Left Ctrl    -> free-fly: move slow / fine
     lookCapture   = 25,  -- Right Mouse  -> HOLD to capture the mouse and look around
     blockCommands = 47,  -- G            -> CONFIRM: lock the position in place
-    exitMoveMode  = 73,  -- X            -> CANCEL: exit & return to start (the only exit key)
+    exitMoveMode  = 73,  -- X            -> CANCEL: exit & return to start
+    exitAlternate = 200, -- Escape       -> CANCEL as well. Suppressed while positioning
+                         --                 so it can't open the GTA pause menu instead.
 }
 
 --------------------------------------------------------------------------
@@ -42,6 +44,22 @@ Config.Controls = {
 Config.Keybinds = {
     cameraToggle = 'V', -- swap between Orbit and Free-Fly camera
     recenter     = 'F', -- re-center the camera on the character
+    cinematic    = 'C', -- letterbox the view and hide the editor (press again to return)
+}
+
+--------------------------------------------------------------------------
+-- CINEMATIC MODE
+--   Hides the whole editor behind letterbox bars for a clean screenshot.
+--   Movement and the camera keep working; only the interface goes away.
+--   The bottom bar keeps one line of text saying how to get it all back.
+--------------------------------------------------------------------------
+Config.Cinematic = {
+    -- Height of EACH bar as a fraction of screen height. 0.12 lands close to a
+    -- 2.35:1 frame on a 16:9 display; 0.0 would be no bars at all.
+    barHeight = 0.12,
+
+    -- Also hide the game's own HUD and minimap while cinematic mode is on.
+    hideHud = true,
 }
 
 --------------------------------------------------------------------------
@@ -83,9 +101,20 @@ Config.MaxDistance = 5.0
 Config.Camera = {
     defaultMode = 'orbit', -- 'orbit' | 'free'
     smoothing   = 14.0,    -- exponential smoothing rate; higher = snappier
-    focusHeight = 0.45,    -- orbit target height above the ped root (metres)
-    sensitivity = 8.0,     -- multiplier on the normalized -1..1 mouse-look delta
-    invertY     = false,   -- invert vertical look
+
+    -- Orbit target height above the ped root (metres). Live-tunable from the
+    -- editor's "Orbit rig" sub-menu; the min/max bound that slider.
+    focusHeight    = 0.45,
+    focusHeightMin = 0.0,
+    focusHeightMax = 1.6,
+
+    -- Multiplier on the normalized -1..1 mouse-look delta. The min/max bound
+    -- both the "View & optics" slider and the clamp applied to incoming values.
+    sensitivity    = 8.0,
+    sensitivityMin = 1.0,
+    sensitivityMax = 20.0,
+
+    invertY = false, -- invert vertical look
 
     fov    = 50.0,
     fovMin = 20.0,

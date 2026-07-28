@@ -19,6 +19,7 @@ function UI.close()              send('close') end
 function UI.state(payload)       send('state', payload) end
 function UI.mode(camMode, target) send('mode', { camMode = camMode, inputTarget = target }) end
 function UI.focus(capturing)     send('focus', { capturing = capturing }) end
+function UI.cinematic(on)        send('cinematic', { on = on }) end
 function UI.settings(payload)    send('settings', payload) end
 function UI.notify(kind, text)   send('notify', { kind = kind, text = text }) end
 
@@ -42,12 +43,27 @@ local DISABLED = {
     263, 264,                -- melee attack 1 / 2
     266, 267, 268, 269,      -- alt move
     157, 158, 159, 160, 161, -- weapon hotkeys 1-5
+    199, 200,                -- pause menu (P / ESC). The editor is a modal state
+                             -- with its own exits; letting the pause menu open on
+                             -- top of it strands the scripted camera and NUI focus
+                             -- behind a menu that knows nothing about either.
 }
 
 do
-    for _, id in pairs(Config.Controls) do
-        DISABLED[#DISABLED + 1] = id
+    -- Union the base set with the user's binds, de-duplicated: several binds
+    -- (look capture, for one) already appear above, and every duplicate is
+    -- another DisableControlAction call on every single frame.
+    local seen, list = {}, {}
+    local function add(id)
+        if id and not seen[id] then
+            seen[id] = true
+            list[#list + 1] = id
+        end
     end
+
+    for i = 1, #DISABLED do add(DISABLED[i]) end
+    for _, id in pairs(Config.Controls) do add(id) end
+    DISABLED = list
 end
 
 -- Suppress the vanilla controls for the current frame.
@@ -68,7 +84,8 @@ function UI.buildKeymap()
         { keys = { 'Wheel' },            label = locale('hint_zoom') },
         { keys = { k.cameraToggle },     label = locale('hint_camera') },
         { keys = { k.recenter },         label = locale('hint_recenter') },
+        { keys = { k.cinematic },        label = locale('hint_cinematic') },
         { keys = { 'G' },                label = locale('hint_confirm') },
-        { keys = { 'X' },                label = locale('hint_cancel') },
+        { keys = { 'X', 'Esc' },         label = locale('hint_cancel') },
     }
 end
