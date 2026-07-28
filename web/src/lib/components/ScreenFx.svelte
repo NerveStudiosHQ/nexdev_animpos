@@ -6,7 +6,10 @@
   // background-less instructions stay legible.
 </script>
 
-<div class="fx">
+<!-- The vignette survives cinematic mode — it is photography, not interface.
+     The viewfinder brackets and the top scrim do not: they exist to frame and
+     seat the panels that cinematic mode just took away. -->
+<div class="fx" class:cinematic={ui.cinematic}>
   <div class="vignette"></div>
   <div class="vignette strong" class:on={ui.capturing}></div>
   <div class="scrim"></div>
@@ -78,6 +81,10 @@
     transform: translateY(-200px);
     animation: scan-sweep 1250ms cubic-bezier(0.33, 0, 0.2, 1) 150ms 1 both;
   }
+
+  .fx.cinematic .bracket,
+  .fx.cinematic .scrim { opacity: 0; }
+  .fx.cinematic .bracket { transition: opacity 220ms ease; }
 
   @keyframes fx-in { from { opacity: 0; } to { opacity: 1; } }
   @keyframes bracket-in { from { opacity: 0; transform: scale(0.7); } to { opacity: 0.4; transform: scale(1); } }

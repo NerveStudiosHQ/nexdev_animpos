@@ -1,5 +1,7 @@
-/* Public Sans, imported over the network (CSS-only — no bundled font files). */
-@import url('https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap');
+/* Google Sans, imported over the network (CSS-only — no bundled font files).
+   Must stay the first rule in the file: @import is only legal before any other
+   at-rule or ruleset, and Tailwind's directives below expand into rulesets. */
+@import url('https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -9,17 +11,26 @@
    Everything is monochrome; the single highlight colour is --accent
    (default white, set from Config.Accent at runtime). Text is always white. */
 :root {
-  --bg-0: #050506; /* deepest */
-  --bg-1: #101013; /* panel */
-  --bg-2: #1a1a1e; /* raised rows */
-  --bg-3: #26262b;
+  /* Four stacked surface tiers. Every element sits on exactly one of them, so
+     the panel reads as layers of background rather than a flat sheet with rules
+     drawn on it:
+       bg-1  the card itself
+       bg-2  the group surface behind each block of content
+       bg-3  rows sitting on a group (nav rows, toggles)
+       bg-0  wells punched into a group (tracks, tiles, segmented bed) */
+  --bg-0: #050507; /* deepest — inset wells, tracks, readout tiles */
+  --bg-1: #0e0e11; /* the card */
+  --bg-2: #16161b; /* group surface */
+  --bg-3: #202027; /* rows on a group surface */
+  --bg-4: #2a2a32; /* row hover */
 
-  --line: rgba(255, 255, 255, 0.10);
-  --line-strong: rgba(255, 255, 255, 0.22);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.20);
 
   --text: #ffffff;
   --text-dim: rgba(255, 255, 255, 0.72);
   --text-mute: rgba(255, 255, 255, 0.48);
+  --text-faint: rgba(255, 255, 255, 0.34);
 
   /* Accent (overridden at runtime from Config.Accent). --accent-ink is the
      text colour that sits ON the accent, auto-picked for contrast in JS. */
@@ -29,13 +40,45 @@
   --accent-ink: #000000;
 
   --shadow-panel: 0 1px 0 rgba(255, 255, 255, 0.05), 0 12px 32px rgba(0, 0, 0, 0.6);
-  --shadow-press: inset 0 2px 6px rgba(0, 0, 0, 0.55);
   /* Outline-like halo + drop so white text stays legible over any scenery (CEF-safe). */
   --shadow-text: 0 0 3px rgba(0, 0, 0, 0.9), 0 1px 2px rgba(0, 0, 0, 0.95);
 
-  --r-panel: 12px;
-  --r-control: 8px;
-  --ctl-h: 28px;
+  /* ── Sizing ────────────────────────────────────────────────────────
+     Root font-size is 62.5% (below), so 1rem = 10px and every size here
+     reads as "px ÷ 10". Authoring in rem is what makes Config.UI.scale
+     actually do something: nui.js rescales the root and the whole card —
+     type, padding, control heights, radii — tracks it proportionally. */
+  --r-panel: 1.6rem;
+  --r-group: 1.2rem;
+  --r-row: 0.9rem;
+  --r-control: 0.8rem;
+  --r-pill: 999rem;
+
+  --pad-card: 1.4rem;  /* card inner padding — also the layer gutter */
+  --pad-group: 1.3rem; /* inside a group surface */
+  --gap-sec: 1rem;     /* between group surfaces */
+  --gap-row: 0.9rem;   /* between rows inside a group */
+
+  --h-seg: 3.4rem;  /* segmented control button */
+  --h-row: 4.4rem;  /* nav row / readout tile */
+  --h-btn: 4.2rem;  /* action button */
+  --h-slider: 2.4rem;
+
+  /* Type scale. Google Sans runs slightly wide with a tall x-height, so the
+     steps sit a touch below a Public Sans scale and track marginally tight. */
+  --fs-micro: 1.05rem;
+  --fs-cap: 1.15rem;
+  --fs-sm: 1.25rem;
+  --fs-base: 1.3rem;
+  --fs-md: 1.45rem;
+  --fs-lg: 2rem;
+
+  --track-tight: -0.006em;
+}
+
+/* 1rem = 10px. nui.js multiplies this by Config.UI.scale on 'open'. */
+html {
+  font-size: 62.5%;
 }
 
 html,
@@ -46,8 +89,12 @@ body {
   overflow: hidden;
   background: transparent !important;
   color: var(--text);
-  font-family: 'Public Sans', system-ui, sans-serif;
-  font-size: 16px;
+  font-family: 'Google Sans', 'Google Sans Text', 'Product Sans', system-ui,
+    -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: var(--fs-base);
+  letter-spacing: var(--track-tight);
+  /* White-on-black at 11–15px reads noticeably cleaner unsmoothed-thin in CEF. */
+  -webkit-font-smoothing: antialiased;
   -webkit-user-select: none;
   user-select: none;
   cursor: default;
@@ -58,10 +105,36 @@ body {
   height: 100%;
 }
 
+/* Every control inherits the family — Chromium does NOT inherit into form
+   elements by default, which is how a stray Arial button slips through. */
+button,
+input,
+kbd,
+select,
+textarea {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+
 /* Tabular figures for live numbers so digits never jitter. */
 .tnum {
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'tnum' 1;
+}
+
+/* Section label. Sentence case, normal tracking — the accent colour is what
+   sets it apart from body copy, not caps and letter-spacing. */
+.eyebrow {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--accent);
+  line-height: 1;
+}
+.eyebrow em {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--text-faint);
 }
 
 /* Panel surface: solid near-black with a faint white top sheen (no blur/filter). */
@@ -74,14 +147,39 @@ body {
   transition: opacity 140ms ease;
 }
 
+/* The background layer behind one block of content. Every section of every
+   layer sits on one of these, so the card is built from stacked surfaces
+   instead of hairline rules dividing one flat background. */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-row);
+  padding: var(--pad-group);
+  border-radius: var(--r-group);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0) 55%),
+    var(--bg-2);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
 /* Compositor-safe animations (transform + opacity only). */
 @keyframes assemble {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes toast-in {
-  from { opacity: 0; transform: translateY(-8px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translate3d(0, -8px, 0); }
+  to { opacity: 1; transform: none; }
+}
+/* Drill-down: a pushed sub-layer enters from the right, a pop returns from the left. */
+@keyframes push-in {
+  from { opacity: 0; transform: translate3d(2.2rem, 0, 0); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pop-in {
+  from { opacity: 0; transform: translate3d(-2.2rem, 0, 0); }
+  to { opacity: 1; transform: none; }
 }
 .anim-card { animation: assemble 200ms ease-out both; }
 .anim-toast { animation: toast-in 160ms ease-out both; }

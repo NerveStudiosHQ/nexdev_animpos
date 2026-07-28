@@ -32,22 +32,29 @@
 <style>
   .instr {
     position: fixed;
-    top: 26px;
-    left: 30px;
-    max-width: 300px;
+    top: 2.6rem;
+    left: 3rem;
+    max-width: 30rem;
     pointer-events: none;
     text-shadow: var(--shadow-text);
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: 2rem;
   }
 
   /* about */
-  .title { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: 0.01em; color: var(--text); line-height: 1.15; }
+  .title {
+    margin: 0;
+    font-size: var(--fs-lg);
+    font-weight: 700;
+    letter-spacing: var(--track-tight);
+    color: var(--text);
+    line-height: 1.15;
+  }
   .para {
-    margin: 8px 0 0;
-    max-width: 290px;
-    font-size: 12px;
+    margin: 0.8rem 0 0;
+    max-width: 29rem;
+    font-size: var(--fs-sm);
     font-weight: 500;
     line-height: 1.55;
     color: var(--text-dim);
@@ -56,22 +63,21 @@
 
   /* controls */
   .cap {
-    margin: 0 0 11px;
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.01em;
+    margin: 0 0 1.1rem;
+    font-size: var(--fs-sm);
+    font-weight: 600;
     color: var(--accent);
   }
   .list {
     margin: 0;
     display: grid;
     grid-template-columns: max-content 1fr;
-    column-gap: 14px;
-    row-gap: 9px;
+    column-gap: 1.4rem;
+    row-gap: 0.9rem;
     align-items: baseline;
   }
   .row { display: contents; }
-  .keys { justify-self: end; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-  .key { font-size: 12px; font-weight: 700; color: var(--text); line-height: 1.25; }
-  .lbl { margin: 0; font-size: 12.5px; font-weight: 500; color: var(--text-dim); line-height: 1.25; }
+  .keys { justify-self: end; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; }
+  .key { font-size: var(--fs-sm); font-weight: 700; color: var(--text); line-height: 1.25; }
+  .lbl { margin: 0; font-size: var(--fs-sm); font-weight: 500; color: var(--text-dim); line-height: 1.25; }
 </style>

@@ -5,10 +5,15 @@
 </script>
 
 <div class="seg" style="--n:{options.length}">
-  <div class="seg-ind" style="transform: translateX({activeIndex * 100}%)"></div>
+  <div class="seg-ind" style="transform: translate3d({activeIndex * 100}%, 0, 0)"></div>
   {#each options as o (o.value)}
-    <button class="seg-btn" class:active={o.value === value} onclick={() => onchange(o.value)}>
-      {#if o.icon}<Icon name={o.icon} size={15} />{/if}
+    <button
+      class="seg-btn"
+      class:active={o.value === value}
+      type="button"
+      onclick={() => onchange(o.value)}
+    >
+      {#if o.icon}<Icon name={o.icon} size={14} />{/if}
       <span>{o.label}</span>
     </button>
   {/each}
@@ -19,7 +24,7 @@
     position: relative;
     display: grid;
     grid-template-columns: repeat(var(--n), 1fr);
-    padding: 4px;
+    padding: 0.4rem;
     gap: 0;
     background: var(--bg-0);
     border: 1px solid var(--line);
@@ -27,11 +32,11 @@
   }
   .seg-ind {
     position: absolute;
-    top: 4px;
-    left: 4px;
-    width: calc((100% - 8px) / var(--n));
-    bottom: 4px;
-    border-radius: 7px;
+    top: 0.4rem;
+    left: 0.4rem;
+    width: calc((100% - 0.8rem) / var(--n));
+    bottom: 0.4rem;
+    border-radius: calc(var(--r-control) - 0.2rem);
     background: var(--accent);
     box-shadow: 0 0 0 1px var(--accent), 0 4px 12px var(--accent-soft);
     transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -43,15 +48,14 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    height: 34px;
-    padding: 0 16px;
+    gap: 0.7rem;
+    height: var(--h-seg);
+    padding: 0 1.2rem;
     border: 0;
     background: transparent;
     color: var(--text-dim);
-    font-size: 13px;
+    font-size: var(--fs-base);
     font-weight: 600;
-    letter-spacing: 0.01em;
     cursor: pointer;
     transition: color 140ms ease;
   }

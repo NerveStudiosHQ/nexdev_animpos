@@ -6,6 +6,7 @@
   import Instructions from './lib/components/Instructions.svelte';
   import Panel from './lib/components/Panel.svelte';
   import Toasts from './lib/components/Toasts.svelte';
+  import Cinematic from './lib/components/Cinematic.svelte';
 
   // The instructions list is fixed top-left; the control card is anchored by
   // Config.UIPosition (default top-right) so it can still be moved.
@@ -31,11 +32,19 @@
 
 {#if ui.open}
   <ScreenFx />
-  <Instructions />
-  <div class="screen" style="justify-content:{pos.jc}; align-items:{pos.ai}">
-    <Panel />
-  </div>
-  <Toasts />
+
+  <!-- Cinematic mode unmounts the whole interface rather than hiding it, so
+       nothing can bleed through a bar or catch a click. The camera, the anchor
+       and every keybind carry on untouched on the Lua side. -->
+  {#if ui.cinematic}
+    <Cinematic />
+  {:else}
+    <Instructions />
+    <div class="screen" style="justify-content:{pos.jc}; align-items:{pos.ai}">
+      <Panel />
+    </div>
+    <Toasts />
+  {/if}
 {/if}
 
 <style>
@@ -43,7 +52,7 @@
     position: fixed;
     inset: 0;
     display: flex;
-    padding: 24px 28px;
+    padding: 2.4rem 2.8rem;
     pointer-events: none;
   }
 </style>

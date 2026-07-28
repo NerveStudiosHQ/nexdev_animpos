@@ -1,81 +1,100 @@
 <script>
+  import { onMount } from 'svelte';
   import { ui } from '../state.svelte.js';
   import { post } from '../nui.js';
-  import Segmented from './Segmented.svelte';
-  import Slider from './Slider.svelte';
   import Icon from './Icon.svelte';
-  import { f1, f2, signed2 } from '../format.js';
+  import RootLayer from './layers/RootLayer.svelte';
+  import RigLayer from './layers/RigLayer.svelte';
+  import ViewLayer from './layers/ViewLayer.svelte';
+  import MoveLayer from './layers/MoveLayer.svelte';
 
-  const camOptions = [
-    { value: 'orbit', label: 'Orbit', icon: 'orbit' },
-    { value: 'free', label: 'Free-Fly', icon: 'free' },
-  ];
+  // ── Layer stack ───────────────────────────────────────────────────────────
+  // One level deep: root -> (rig | view | move). `nav` counts navigations and
+  // keys the block, so each layer swap builds a fresh element that carries its
+  // entry animation from birth. Toggling a class on a live element instead
+  // would re-fire the animation whenever that class changed for any reason.
+  let route = $state('root');
+  let dir = $state(1); // 1 = pushed a sub-layer, -1 = popped back to root
+  let nav = $state(0);
 
-  const distColor = $derived(ui.atLimit ? 'var(--text)' : 'var(--accent)');
-
-  // One "Step" slider drives both the horizontal and vertical move steps.
-  function setStep(i) {
-    i = Math.round(i);
-    const v = ui.config.steps[i] ?? ui.step.move;
-    ui.stepIndex = i;
-    ui.step.move = v;
-    ui.step.vertical = v;
-    post('setStep', { kind: 'move', value: v });
-    post('setStep', { kind: 'vertical', value: v });
+  function go(next) {
+    if (next === route) return;
+    dir = 1;
+    route = next;
+    nav += 1;
   }
-  function setFov(v) { ui.fov = v; post('setFov', { value: v }); }
-  function setSens(v) { ui.sensitivity = v; post('setSensitivity', { value: v }); }
 
-  const readouts = $derived([
-    { k: 'X', v: signed2(ui.coords.x) },
-    { k: 'Y', v: signed2(ui.coords.y) },
-    { k: 'Z', v: signed2(ui.coords.z) },
-    { k: 'H', v: `${f1(ui.heading)}°` },
-  ]);
+  function back() {
+    if (route === 'root') return;
+    dir = -1;
+    route = 'root';
+    nav += 1;
+  }
+
+  // ── Stage height ──────────────────────────────────────────────────────────
+  // The layers are absolutely positioned so two can overlap during a swap, which
+  // means the stage needs an explicit height. It is measured from the live layer
+  // and animated, so the card grows/shrinks smoothly between layers of different
+  // length instead of snapping.
+  let measureEl = $state(null);
+  let h = $state(0);
+  let ready = $state(false);
+
+  // Runs after the DOM update and before paint, so a taller layer never shows a
+  // clipped first frame. `h` is written but never read here — no self-dependency.
+  $effect(() => {
+    nav; // re-measure on every layer swap
+    if (measureEl) h = Math.ceil(measureEl.getBoundingClientRect().height);
+  });
+
+  // Catches reflows that happen outside a navigation: the web font landing, the
+  // rig layer swapping orbit <-> free content when V is pressed, a read-out
+  // gaining a digit.
+  $effect(() => {
+    const el = measureEl;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      h = Math.ceil(el.getBoundingClientRect().height);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  // Enable the height transition only after the first measured frame, so the
+  // card does not animate up from zero as it opens.
+  onMount(() => {
+    const id = requestAnimationFrame(() => { ready = true; });
+    return () => cancelAnimationFrame(id);
+  });
 </script>
 
 <div class="card panel anim-card" class:looking={ui.capturing}>
-  <section class="sec">
-    <span class="eyebrow">Camera mode</span>
-    <Segmented options={camOptions} value={ui.camMode} onchange={(m) => post('setCamMode', { mode: m })} />
-  </section>
+  <div class="stage" class:ready style="height:{h}px">
+    <div class="measure" bind:this={measureEl}>
+      {#key nav}
+        <div class="layer" class:anim={nav > 0} class:pop={dir < 0}>
+          {#if route === 'rig'}
+            <RigLayer {back} />
+          {:else if route === 'view'}
+            <ViewLayer {back} />
+          {:else if route === 'move'}
+            <MoveLayer {back} />
+          {:else}
+            <RootLayer {go} />
+          {/if}
+        </div>
+      {/key}
+    </div>
+  </div>
 
-  <section class="sec">
-    <span class="eyebrow">Position <em>· from start</em></span>
-    <div class="readouts tnum">
-      {#each readouts as r (r.k)}
-        <div class="ro"><span class="k">{r.k}</span><span class="v">{r.v}</span></div>
-      {/each}
-    </div>
-    <div class="dist">
-      <span class="dcap">Distance</span>
-      <div class="bar"><div class="fill" style="width:{ui.distancePct * 100}%; background:{distColor}"></div></div>
-      <span class="dval tnum">{f2(ui.distance)} / {f1(ui.config.maxDistance)}m</span>
-    </div>
-  </section>
-
-  <section class="sec">
-    <span class="eyebrow">Adjust</span>
-    <div class="srow">
-      <div class="scap"><span class="slbl">Move step</span><span class="sval tnum">{f2(ui.step.move)} m</span></div>
-      <Slider value={ui.stepIndex} min={0} max={ui.config.steps.length - 1} step={1} dkey="step.move" oninput={setStep} />
-    </div>
-    <div class="srow">
-      <div class="scap"><span class="slbl">Field of view</span><span class="sval tnum">{Math.round(ui.fov)}°</span></div>
-      <Slider value={ui.fov} min={ui.config.fov.min} max={ui.config.fov.max} step={1} dkey="fov" oninput={setFov} />
-    </div>
-    <div class="srow">
-      <div class="scap"><span class="slbl">Look sensitivity</span><span class="sval tnum">{f1(ui.sensitivity)}</span></div>
-      <Slider value={ui.sensitivity} min={ui.config.sensitivity.min} max={ui.config.sensitivity.max} step={0.5} dkey="sensitivity" oninput={setSens} />
-    </div>
-  </section>
-
-  <div class="actions">
-    <button class="btn cancel" onclick={() => post('cancel')}>
-      <Icon name="close" size={16} /><span>Cancel</span><kbd>X</kbd>
+  <!-- Confirm / Cancel stay outside the stage: they are the session's exits and
+       must be reachable from every layer, not just the root. -->
+  <div class="actions group">
+    <button class="btn cancel" type="button" onclick={() => post('cancel')}>
+      <Icon name="close" size={15} /><span>Cancel</span><kbd>X</kbd>
     </button>
-    <button class="btn confirm" onclick={() => post('confirm')}>
-      <Icon name="check" size={16} /><span>Confirm</span><kbd>G</kbd>
+    <button class="btn confirm" type="button" onclick={() => post('confirm')}>
+      <Icon name="check" size={15} /><span>Confirm</span><kbd>G</kbd>
     </button>
   </div>
 </div>
@@ -83,75 +102,72 @@
 <style>
   .card {
     pointer-events: auto;
-    width: 344px;
+    width: 36.8rem;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    padding: 20px;
-    border-radius: 14px;
+    padding: var(--pad-card);
+    border-radius: var(--r-panel);
   }
 
-  .sec { display: flex; flex-direction: column; gap: 11px; }
-  .sec + .sec,
-  .actions { border-top: 1px solid var(--line); padding-top: 16px; }
-  .eyebrow {
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 0.01em;
-    color: var(--accent);
+  /* Bleeds out to the card's border edge, then puts the gutter back on the
+     inner layer. The clip boundary that `overflow: hidden` needs for the slide
+     lands on the card edge instead of tight against the content — otherwise it
+     shaves the halo off a slider thumb parked at either end of its track. */
+  .stage {
+    position: relative;
+    overflow: hidden;
+    margin: 0 calc(var(--pad-card) * -1);
   }
-  .eyebrow em { font-style: normal; font-weight: 500; letter-spacing: 0.01em; color: var(--text-mute); }
+  .stage.ready { transition: height 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 
-  /* readouts */
-  .readouts { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-  .ro {
+  /* Absolute so its height is content-driven and independent of the stage's
+     animated height — without this the two would feed each other. */
+  .measure {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0 var(--pad-card);
+  }
+
+  /* The layer stacks its group surfaces; the gap between them is the only
+     separation they need now that each one carries its own background. */
+  .layer {
     display: flex;
-    align-items: center;
-    height: 38px;
-    padding: 0 13px;
-    border-radius: 9px;
-    background: var(--bg-0);
-    border: 1px solid var(--line);
+    flex-direction: column;
+    gap: var(--gap-sec);
   }
-  .ro .k { font-size: 12px; font-weight: 800; line-height: 1; color: var(--text-dim); }
-  .ro .v { margin-left: auto; font-size: 15px; font-weight: 600; color: var(--text); line-height: 1; }
+  .layer.anim { animation: push-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .layer.anim.pop { animation-name: pop-in; }
 
-  /* distance */
-  .dist { display: flex; align-items: center; gap: 11px; }
-  .dcap { font-size: 12px; font-weight: 600; letter-spacing: 0.01em; color: var(--accent); white-space: nowrap; }
-  .bar { flex: 1 1 auto; height: 7px; border-radius: 999px; background: var(--bg-0); border: 1px solid var(--line); overflow: hidden; }
-  .fill { height: 100%; transition: width 80ms linear, background 200ms ease; }
-  .dval { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
-
-  /* sliders */
-  .srow { display: flex; flex-direction: column; gap: 8px; }
-  .scap { display: flex; align-items: baseline; justify-content: space-between; }
-  .slbl { font-size: 13px; font-weight: 600; color: var(--text); line-height: 1; }
-  .sval { font-size: 13px; font-weight: 600; color: var(--text); line-height: 1; white-space: nowrap; }
-
-  /* actions */
-  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .actions {
+    margin-top: var(--gap-sec);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+  }
   .btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    height: 44px;
-    border-radius: 10px;
+    gap: 0.8rem;
+    height: var(--h-btn);
+    border-radius: var(--r-row);
     border: 1px solid var(--line);
-    font-size: 13px;
+    font-size: var(--fs-base);
     font-weight: 600;
     cursor: pointer;
-    transition: box-shadow 120ms ease, transform 90ms ease;
+    transition: box-shadow 120ms ease, background 120ms ease, border-color 120ms ease,
+      transform 90ms ease;
   }
   .btn:active { transform: translateY(1px); }
   .btn kbd {
-    font-family: inherit;
-    font-size: 11px;
+    font-size: var(--fs-micro);
     font-weight: 700;
-    padding: 2px 6px;
-    border-radius: 5px;
+    padding: 0.2rem 0.6rem;
+    border-radius: 0.5rem;
     background: rgba(128, 128, 128, 0.22);
     color: currentColor;
     line-height: 1.3;

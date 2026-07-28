@@ -4,7 +4,7 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Public Sans', 'sans-serif'],
+        sans: ['Google Sans', 'Google Sans Text', 'Product Sans', 'system-ui', 'sans-serif'],
       },
     },
   },
