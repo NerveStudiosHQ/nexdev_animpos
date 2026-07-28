@@ -5,7 +5,7 @@ lua54 'yes'
 name 'nexdev_animpos'
 author 'NEX.dev (donk)'
 description 'Standalone animation positioning - freely place your character anywhere with no collision snapping.'
-version '1.0.0'
+version '1.1.0'
 
 shared_scripts {
     '@ox_lib/init.lua',
