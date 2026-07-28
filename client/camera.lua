@@ -11,9 +11,15 @@
 Camera = {}
 
 local CFG  = Config.Camera
-local TAU  = math.pi * 2.0
 local cos, sin, rad, deg, sqrt = math.cos, math.sin, math.rad, math.deg, math.sqrt
-local atan, abs, floor, min, max = math.atan, math.abs, math.floor, math.min, math.max
+local atan, floor = math.atan, math.floor
+
+-- Bounds read once, with fallbacks so an older hand-edited config.lua that
+-- predates these keys still loads instead of erroring on a nil compare.
+local SENS_MIN = CFG.sensitivityMin or 1.0
+local SENS_MAX = CFG.sensitivityMax or 20.0
+local FH_MIN   = CFG.focusHeightMin or 0.0
+local FH_MAX   = CFG.focusHeightMax or 1.6
 
 -- ── small math helpers ─────────────────────────────────────────────────────
 local function clamp(v, lo, hi) return v < lo and lo or (v > hi and hi or v) end
@@ -44,6 +50,7 @@ local S = {
     el = 15.0, tEl = 15.0,
     radius = CFG.orbit.radius, tRadius = CFG.orbit.radius,
     focus  = vector3(0.0, 0.0, 0.0),
+    focusHeight = CFG.focusHeight, -- live-tunable orbit target height
 
     -- free-fly
     flyPos   = vector3(0.0, 0.0, 0.0),
@@ -75,7 +82,8 @@ function Camera.start(getFocusFn, origin)
     S.el = clamp(rot.x, CFG.orbit.pitchMin, CFG.orbit.pitchMax)
     S.tEl = S.el
     S.radius = CFG.orbit.radius;  S.tRadius = CFG.orbit.radius
-    S.focus = getFocusFn() + vector3(0.0, 0.0, CFG.focusHeight)
+    S.focusHeight = CFG.focusHeight
+    S.focus = getFocusFn() + vector3(0.0, 0.0, S.focusHeight)
 
     -- free-fly seed
     S.flyPos   = pos
@@ -128,7 +136,7 @@ local function updateOrbit(dt, allowLook)
     S.radius = lerp(S.radius, S.tRadius, a)
     S.fov    = lerp(S.fov, S.tFov, a)
 
-    local want = S.getFocus() + vector3(0.0, 0.0, CFG.focusHeight)
+    local want = S.getFocus() + vector3(0.0, 0.0, S.focusHeight)
     S.focus = vector3(lerp(S.focus.x, want.x, a), lerp(S.focus.y, want.y, a), lerp(S.focus.z, want.z, a))
 
     local pr, yr = rad(S.el), rad(S.az)
@@ -218,7 +226,7 @@ function Camera.setMode(m)
         S.flyPitch = S.el
     else
         -- free -> orbit: back-solve azimuth/elevation/radius toward the focus.
-        local want = S.getFocus() + vector3(0.0, 0.0, CFG.focusHeight)
+        local want = S.getFocus() + vector3(0.0, 0.0, S.focusHeight)
         local d = want - S.flyPos
         local flat = sqrt(d.x * d.x + d.y * d.y)
         S.tRadius = clamp(#d, CFG.orbit.radiusMin, CFG.orbit.radiusMax)
@@ -241,8 +249,28 @@ function Camera.setFov(v)
 end
 
 function Camera.setSensitivity(v)
-    S.sens = clamp(v + 0.0, 1.0, 20.0)
+    S.sens = clamp(v + 0.0, SENS_MIN, SENS_MAX)
     return S.sens
+end
+
+-- Orbit dolly distance. Drives the TARGET only, so the existing exponential
+-- smoothing eases into the new radius exactly like a mouse-wheel zoom does.
+function Camera.setRadius(v)
+    S.tRadius = clamp(v + 0.0, CFG.orbit.radiusMin, CFG.orbit.radiusMax)
+    return S.tRadius
+end
+
+-- Height of the orbit target above the ped root. Applied on the next frame's
+-- focus lerp, so raising it pans the shot up smoothly instead of snapping.
+function Camera.setFocusHeight(v)
+    S.focusHeight = clamp(v + 0.0, FH_MIN, FH_MAX)
+    return S.focusHeight
+end
+
+-- Free-fly travel speed (m/s before the boost/slow multipliers).
+function Camera.setFlySpeed(v)
+    S.flySpeed = clamp(v + 0.0, CFG.free.speedMin, CFG.free.speedMax)
+    return S.flySpeed
 end
 
 function Camera.setInvertY(b)
@@ -269,13 +297,36 @@ function Camera.getGroundBasis()
 end
 
 -- Snapshot for the UI status read-outs.
+--
+-- Editable values report the TARGET (tFov / tRadius), never the smoothed
+-- current value. A slider bound to a mid-lerp number would jitter under the
+-- ~15 Hz mirror and fight the drag; the target is stable between edits.
+-- `liveRadius` / `pitch` / `yaw` / `camDist` are read-only telemetry.
 function Camera.getState()
+    local free = S.mode == 'free'
+
+    -- True camera position works for both modes (in free-fly it equals flyPos).
+    local camDist = 0.0
+    if S.cam and S.origin and DoesCamExist(S.cam) then
+        camDist = #(GetCamCoord(S.cam) - S.origin)
+    end
+
     return {
-        mode     = S.mode,
-        fov      = floor(S.tFov + 0.5),
-        radius   = S.radius,
-        flySpeed = S.flySpeed,
-        sens     = S.sens,
-        invertY  = S.invertY,
+        mode        = S.mode,
+        fov         = floor(S.tFov + 0.5),
+        radius      = S.tRadius,
+        liveRadius  = S.radius,
+        focusHeight = S.focusHeight,
+        flySpeed    = S.flySpeed,
+        sens        = S.sens,
+        invertY     = S.invertY,
+
+        -- telemetry
+        pitch       = free and S.flyPitch or S.el,
+        yaw         = (free and S.flyYaw or S.az) % 360.0,
+        camDist     = camDist,
+        camDistMax  = CFG.free.maxDistance,
+        boostMult   = CFG.free.boostMult,
+        slowMult    = CFG.free.slowMult,
     }
 end
